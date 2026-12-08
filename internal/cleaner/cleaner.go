@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -22,6 +23,8 @@ type Category struct {
 	Description string `json:"description"`
 	Days        int    `json:"days"`
 	Root        string `json:"-"`
+	Review      bool   `json:"review"`
+	Whole       bool   `json:"-"`
 }
 
 type Item struct {
@@ -35,6 +38,7 @@ type Item struct {
 	fingerprint string
 	root        string
 	ownerApp    string
+	Review      bool `json:"review"`
 }
 
 type Report struct {
@@ -56,24 +60,25 @@ type Result struct {
 }
 
 type Engine struct {
-	Categories []Category
-	snapshot   map[string]Item
-	now        func() time.Time
-	trash      func(string) error
-	home       string
-	appRoots   []string
-	running    func(string) bool
+	Categories     []Category
+	snapshot       map[string]Item
+	now            func() time.Time
+	trash          func(string) error
+	home           string
+	appRoots       []string
+	running        func(string) bool
+	dockerSnapshot map[string]DockerDisk
+	dockerRoot     string
+	dockerBusy     func() (bool, error)
+	dockerClosed   func(string) error
 }
 
 func New(home string) *Engine {
 	return &Engine{
-		Categories: []Category{
-			{"caches", "Кэши приложений", "Не изменялись минимум 7 дней. Приложения создадут их заново.", 7, filepath.Join(home, "Library/Caches")},
-			{"logs", "Старые журналы", "Диагностические логи старше 30 дней.", 30, filepath.Join(home, "Library/Logs")},
-			{"xcode", "Сборки Xcode", "DerivedData старше 14 дней. Следующая сборка займёт больше времени.", 14, filepath.Join(home, "Library/Developer/Xcode/DerivedData")},
-		},
-		now: time.Now, trash: moveToTrash, home: home,
+		Categories: defaultCategories(home),
+		now:        time.Now, trash: moveToTrash, home: home,
 		appRoots: []string{"/Applications", filepath.Join(home, "Applications")}, running: appRunning,
+		dockerRoot: filepath.Join(home, "Library/Containers/com.docker.docker/Data/vms"), dockerBusy: dockerIsRunning, dockerClosed: dockerFileClosed,
 	}
 }
 
@@ -146,6 +151,10 @@ func inspectTree(path string, bundle bool) (int64, int, time.Time, string, error
 }
 
 func (e *Engine) Scan() Report {
+	return e.ScanWithOptions(false)
+}
+
+func (e *Engine) ScanWithOptions(deep bool) Report {
 	e.resetSnapshot(false)
 	r := Report{Items: []Item{}, Warnings: []string{}, Categories: e.Categories, ScannedAt: e.now()}
 	for _, c := range e.Categories {
@@ -156,6 +165,13 @@ func (e *Engine) Scan() Report {
 			continue
 		}
 		entries, err := os.ReadDir(c.Root)
+		if c.Whole {
+			st, statErr := os.Lstat(c.Root)
+			err = statErr
+			if err == nil {
+				entries = []fs.DirEntry{fs.FileInfoToDirEntry(st)}
+			}
+		}
 		if err != nil {
 			r.Warnings = append(r.Warnings, c.Name+": "+err.Error())
 			continue
@@ -164,12 +180,24 @@ func (e *Engine) Scan() Report {
 		var skipped int
 		for _, entry := range entries {
 			p := filepath.Join(c.Root, entry.Name())
+			if c.Whole {
+				p = c.Root
+			}
+			if c.ID == "caches" && (entry.Name() == "go-build" || entry.Name() == "Homebrew") {
+				continue
+			}
+			if c.ID == "installers" {
+				ext := strings.ToLower(filepath.Ext(entry.Name()))
+				if entry.IsDir() || (ext != ".dmg" && ext != ".pkg") {
+					continue
+				}
+			}
 			size, count, newest, fingerprint, err := inspect(p)
 			if err != nil {
 				skipped++
 				continue
 			}
-			if size == 0 || !newest.Before(cutoff) {
+			if size == 0 || (!(deep && !c.Review) && c.Days > 0 && !newest.Before(cutoff)) {
 				continue
 			}
 			id := make([]byte, 16)
@@ -177,7 +205,7 @@ func (e *Engine) Scan() Report {
 				r.Warnings = append(r.Warnings, err.Error())
 				continue
 			}
-			item := Item{ID: hex.EncodeToString(id), Category: c.ID, Name: entry.Name(), Path: p, Bytes: size, Files: count, Modified: newest, fingerprint: fingerprint, root: c.Root}
+			item := Item{ID: hex.EncodeToString(id), Category: c.ID, Name: entry.Name(), Path: p, Bytes: size, Files: count, Modified: newest, fingerprint: fingerprint, root: filepath.Dir(p), Review: c.Review}
 			e.snapshot[item.ID] = item
 			r.Items = append(r.Items, item)
 			r.Total += size

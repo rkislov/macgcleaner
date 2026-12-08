@@ -12,8 +12,10 @@ import (
 )
 
 type Request struct {
-	Command string   `json:"command"`
-	IDs     []string `json:"ids"`
+	Command      string   `json:"command"`
+	IDs          []string `json:"ids"`
+	Deep         bool     `json:"deep"`
+	Confirmation string   `json:"confirmation"`
 }
 
 func main() {
@@ -34,7 +36,13 @@ func main() {
 		}
 		switch req.Command {
 		case "scan":
-			_ = output.Encode(engine.Scan())
+			_ = output.Encode(engine.ScanWithOptions(req.Deep))
+		case "storage":
+			_ = output.Encode(engine.Storage())
+		case "docker":
+			_ = output.Encode(engine.ScanDocker())
+		case "docker-clean":
+			_ = output.Encode(engine.CleanDocker(req.IDs, req.Confirmation))
 		case "apps":
 			_ = output.Encode(engine.ScanApps())
 		case "clean":

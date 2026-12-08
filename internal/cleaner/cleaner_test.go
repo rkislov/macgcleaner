@@ -19,6 +19,7 @@ func testEngine(t *testing.T) (*Engine, string) {
 		t.Fatal(err)
 	}
 	e := New(home)
+	e.Categories = e.Categories[:3]
 	e.now = func() time.Time { return time.Date(2026, 11, 9, 12, 0, 0, 0, time.UTC) }
 	for _, c := range e.Categories {
 		if err := os.MkdirAll(c.Root, 0700); err != nil {

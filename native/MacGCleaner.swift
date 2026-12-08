@@ -9,6 +9,7 @@ struct Category: Decodable, Identifiable {
     let name: String
     let description: String
     let days: Int
+    var review = false
     var symbol: String {
         switch id { case "caches": return "square.stack.3d.up"; case "logs": return "doc.text"; default: return "hammer" }
     }
@@ -21,6 +22,7 @@ struct CleanItem: Decodable, Identifiable {
     let bytes: Int64
     let files: Int
     let modified: String
+    let review: Bool
 }
 struct Report: Decodable {
     let items: [CleanItem]
@@ -61,11 +63,11 @@ final class EngineClient: @unchecked Sendable {
     private var output: FileHandle?
     private var buffer = Data()
 
-    func request<T: Decodable & Sendable>(_ command: String, ids: [String] = [], completion: @escaping @Sendable (Result<T, Error>) -> Void) {
+    func request<T: Decodable & Sendable>(_ command: String, ids: [String] = [], deep: Bool = false, confirmation: String = "", completion: @escaping @Sendable (Result<T, Error>) -> Void) {
         queue.async { [self] in
             do {
                 if process?.isRunning != true { try start() }
-                var data = try JSONSerialization.data(withJSONObject: ["command": command, "ids": ids])
+                var data = try JSONSerialization.data(withJSONObject: ["command": command, "ids": ids, "deep": deep, "confirmation": confirmation])
                 data.append(10)
                 try input!.write(contentsOf: data)
                 while !buffer.contains(10) {
@@ -132,15 +134,43 @@ final class EngineClient: @unchecked Sendable {
     @Published var appsScanned = false
     @Published var selectedApps = Set<String>()
     @Published var appWarnings: [String] = []
+    @Published var deepScan = false
+    @Published var storageEntries: [StorageEntry] = []
+    @Published var storageWarnings: [String] = []
+    @Published var storageScanned = false
+    @Published var dockerReport: DockerReport?
+    @Published var showDockerConfirm = false
+    @Published var dockerConfirmation = ""
     private let engine = EngineClient()
 
     init() { refreshDisk() }
     var isApps: Bool { section == "apps" }
-    var activeScanned: Bool { isApps ? appsScanned : scanned }
-    var activeSelected: Set<String> { isApps ? selectedApps : selected }
-    var activeWarnings: [String] { isApps ? appWarnings : warnings }
-    var total: Int64 { isApps ? apps.reduce(0) { $0 + ($1.bundleRemoved ? 0 : $1.bytes) + $1.related.reduce(0) { $0 + $1.bytes } } : items.reduce(0) { $0 + $1.bytes } }
+    var isStorage: Bool { section == "storage" }
+    var isDocker: Bool { section == "docker" }
+    var activeScanned: Bool { isApps ? appsScanned : isStorage ? storageScanned : isDocker ? dockerReport != nil : scanned }
+    var activeSelected: Set<String> { isStorage || isDocker ? [] : isApps ? selectedApps : selected }
+    var activeWarnings: [String] { isApps ? appWarnings : isStorage ? storageWarnings : isDocker ? dockerReport?.warnings ?? [] : warnings }
+    var pageTitle: String {
+        switch section { case "apps": return "Программы — вместе со следами."; case "storage": return "Что занимает место на Mac?"; case "docker": return "Docker под контролем."; default: return "Больше места. Меньше лишнего." }
+    }
+    var pageDescription: String {
+        switch section { case "apps": return "Удаляйте приложения и выбирайте, какие данные убрать вместе с ними."; case "storage": return "Крупные папки по фактически выделенному месту. Анализ без удаления."; case "docker": return "Полный сброс локальных контейнеров, образов, томов и кэша."; default: return "Расширенная очистка кэшей, сборок, журналов и старых установщиков." }
+    }
+    var scanButtonTitle: String {
+        if busy { return "Обработка…" }
+        if activeScanned { return "Сканировать снова" }
+        if isApps { return "Найти программы" }
+        if isStorage { return "Проанализировать" }
+        if isDocker { return "Проверить Docker" }
+        return "Сканировать Mac"
+    }
+    var total: Int64 {
+        if isDocker { return dockerReport?.total ?? 0 }
+        if isStorage { return storageEntries.reduce(0) { $0 + $1.bytes } }
+        return isApps ? apps.reduce(0) { $0 + ($1.bundleRemoved ? 0 : $1.bytes) + $1.related.reduce(0) { $0 + $1.bytes } } : items.reduce(0) { $0 + $1.bytes }
+    }
     var selectedBytes: Int64 {
+        if isDocker || isStorage { return 0 }
         if isApps { return apps.reduce(0) { $0 + (selectedApps.contains($1.id) && !$1.bundleRemoved ? $1.bytes : 0) + $1.related.filter { selectedApps.contains($0.id) }.reduce(0) { $0 + $1.bytes } } }
         return items.filter { selected.contains($0.id) }.reduce(0) { $0 + $1.bytes }
     }
@@ -156,8 +186,8 @@ final class EngineClient: @unchecked Sendable {
     }
     func scan() {
         busy = true; selected.removeAll(); error = nil
-        status = "Проверяем кэши, журналы и сборки…"
-        engine.request("scan") { [weak self] (result: Result<Report, Error>) in
+        status = "Проверяем кэши, сборки, журналы и установщики…"
+        engine.request("scan", deep: deepScan) { [weak self] (result: Result<Report, Error>) in
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.busy = false
@@ -165,7 +195,7 @@ final class EngineClient: @unchecked Sendable {
                 case .success(let report):
                     self.items = report.items; self.warnings = report.warnings; self.categories = report.categories
                     self.scanned = true; self.refreshDisk()
-                    self.status = report.items.isEmpty ? "Старых файлов для очистки не найдено" : "Сканирование завершено · объектов: \(report.items.count)"
+                    self.status = report.items.isEmpty ? "Подходящих объектов для очистки не найдено" : "Сканирование завершено · объектов: \(report.items.count)"
                 case .failure(let error):
                     self.items = []; self.scanned = false
                     self.error = error.localizedDescription; self.status = "Не удалось завершить сканирование"
@@ -173,7 +203,50 @@ final class EngineClient: @unchecked Sendable {
             }
         }
     }
-    func scanActive() { if isApps { scanApps() } else { scan() } }
+    func scanActive() { if isApps { scanApps() } else if isStorage { scanStorage() } else if isDocker { scanDocker() } else { scan() } }
+    func scanStorage() {
+        busy = true; status = "Измеряем крупные папки. Это может занять несколько минут…"
+        engine.request("storage") { [weak self] (result: Result<StorageReport, Error>) in
+            DispatchQueue.main.async {
+                guard let self else { return }; self.busy = false
+                switch result {
+                case .success(let report):
+                    self.storageEntries = report.entries; self.storageWarnings = report.warnings; self.storageScanned = true
+                    self.status = "Анализ завершён · крупных папок: \(report.entries.count)"; self.refreshDisk()
+                case .failure(let error): self.error = error.localizedDescription; self.status = "Анализ не завершён"
+                }
+            }
+        }
+    }
+    func scanDocker() {
+        busy = true; status = "Проверяем диски и процессы Docker…"
+        engine.request("docker") { [weak self] (result: Result<DockerReport, Error>) in
+            DispatchQueue.main.async {
+                guard let self else { return }; self.busy = false
+                switch result {
+                case .success(let report):
+                    self.dockerReport = report; self.status = report.running ? "Закройте Docker Desktop перед очисткой" : "Проверка Docker завершена"; self.refreshDisk()
+                case .failure(let error): self.error = error.localizedDescription; self.status = "Проверка Docker не завершена"
+                }
+            }
+        }
+    }
+    func cleanDocker() {
+        guard !busy, dockerConfirmation == "УДАЛИТЬ DOCKER", let report = dockerReport else { return }
+        busy = true; showDockerConfirm = false; status = "Удаляем локальные диски Docker…"
+        engine.request("docker-clean", ids: report.disks.map(\.id), confirmation: dockerConfirmation) { [weak self] (result: Result<CleanResult, Error>) in
+            DispatchQueue.main.async {
+                guard let self else { return }; self.busy = false; self.dockerConfirmation = ""
+                switch result {
+                case .success(let result):
+                    if !result.failed.isEmpty { self.error = result.failed.map(\.message).joined(separator: "\n") }
+                    self.dockerReport = nil; self.storageScanned = false
+                    self.status = "Данные Docker удалены: \(sizeString(result.bytes)). Обновите список для проверки."; self.refreshDisk()
+                case .failure(let error): self.error = error.localizedDescription; self.status = "Сброс Docker не завершён"
+                }
+            }
+        }
+    }
     func scanApps() {
         busy = true; selectedApps.removeAll(); error = nil
         status = "Ищем программы и связанные файлы…"
@@ -224,13 +297,13 @@ final class EngineClient: @unchecked Sendable {
     func toggle(_ id: String) { if selected.contains(id) { selected.remove(id) } else { selected.insert(id) } }
     func toggleApp(_ id: String) { if selectedApps.contains(id) { selectedApps.remove(id) } else { selectedApps.insert(id) } }
     func toggleVisible() {
-        let ids = Set(visible.map(\.id))
+        let ids = Set(visible.filter { !$0.review }.map(\.id))
         if ids.isSubset(of: selected) { selected.subtract(ids) } else { selected.formUnion(ids) }
     }
     func stop() { engine.stop() }
 }
 
-private let accent = Color(red: 0.12, green: 0.53, blue: 0.39)
+let accent = Color(red: 0.12, green: 0.53, blue: 0.39)
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -270,11 +343,11 @@ struct CleanerView: View {
             VStack(alignment: .leading, spacing: 22) {
                 header
                 HStack(spacing: 14) {
-                    metric(model.isApps ? "ПРОГРАММЫ И ИХ ДАННЫЕ" : "НАЙДЕНО ДЛЯ ОЧИСТКИ", value: model.activeScanned ? sizeString(model.total) : "—", symbol: model.isApps ? "app.badge" : "sparkles", note: model.isApps ? "Программ: \(model.apps.count)" : "Только старые данные", highlighted: true)
+                    metric(model.isApps ? "ПРОГРАММЫ И ИХ ДАННЫЕ" : model.isStorage ? "ИЗМЕРЕНО В ПАПКАХ" : model.isDocker ? "ДАННЫЕ DOCKER НА ДИСКЕ" : "НАЙДЕНО ДЛЯ ПРОВЕРКИ", value: model.activeScanned ? sizeString(model.total) : "—", symbol: model.isApps ? "app.badge" : "sparkles", note: model.isApps ? "Программ: \(model.apps.count)" : model.isStorage ? "Неполный обзор, не размер всей системы" : model.isDocker ? "Фактически выделенные блоки" : "Очистка после вашего выбора", highlighted: true)
                     metric("ВЫБРАНО", value: sizeString(model.selectedBytes), symbol: "checkmark.circle", note: "Объектов: \(model.activeSelected.count)")
                     metric("СВОБОДНО НА ДИСКЕ", value: sizeString(model.available), symbol: "internaldrive", note: "Всего \(sizeString(model.capacity))")
                 }
-                if model.isApps { appResults } else { categories; results }
+                if model.isApps { appResults } else if model.isStorage { storageResults } else if model.isDocker { dockerResults } else { categories; results }
                 footer
             }.padding(28).frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color(nsColor: .windowBackgroundColor))
@@ -285,7 +358,7 @@ struct CleanerView: View {
         } message: {
             Text(model.isApps
                  ? "Объектов: \(model.activeSelected.count), размер: \(sizeString(model.selectedBytes)). Выбранные программы и отмеченные связанные файлы будут перемещены в Корзину. Связанные файлы могут содержать настройки, сессии и пользовательские данные. Выбирайте их только если они больше не нужны."
-                 : "Объектов: \(model.activeSelected.count), размер: \(sizeString(model.selectedBytes)). Закройте приложения, чьи кэши выбраны. Файлы останутся в Корзине; место освободится после её очистки в Finder.")
+                 : "Объектов: \(model.activeSelected.count), размер: \(sizeString(model.selectedBytes)). Выбранные резервные копии и архивы могут быть единственной копией нужных данных. Проверьте выбор и закройте использующие кэши программы. Файлы останутся в Корзине; место освободится после её очистки в Finder.")
         }
         .alert("Не все действия выполнены", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
             Button("Понятно") { model.error = nil }
@@ -293,7 +366,7 @@ struct CleanerView: View {
         .sheet(isPresented: $model.showWarnings) {
             VStack(alignment: .leading, spacing: 16) {
                 Text("Отчёт сканирования").font(.title2.bold())
-                Text(model.isApps ? "Системные программы Apple и сама утилита исключены. Связанные данные ищутся по точному идентификатору приложения. Общие контейнеры не сканируются." : "Недоступные папки, ссылки и специальные файлы пропускаются. Папки с недавно изменёнными файлами также не попадают в список.").foregroundStyle(.secondary)
+                Text(model.isApps ? "Системные программы Apple и сама утилита исключены. Связанные данные ищутся по точному идентификатору приложения." : model.isStorage ? "Это обзор доступных папок, а не полный размер «Системных данных». Недоступные файлы не обходятся; размеры частичные. Для sparse-файлов учитываются выделенные блоки." : model.isDocker ? "Проверяются только стандартные локальные диски Docker Desktop. Ограничения доступа могут скрывать часть данных." : "Недоступные папки, ссылки и специальные файлы пропускаются. В глубоком режиме возраст кэшей не учитывается; ограничения установщиков и резервных копий сохраняются.").foregroundStyle(.secondary)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
                         ForEach(Array(model.activeWarnings.enumerated()), id: \.offset) { _, warning in Text(warning).font(.callout).textSelection(.enabled) }
@@ -302,6 +375,7 @@ struct CleanerView: View {
                 HStack { Spacer(); Button("Готово") { model.showWarnings = false }.keyboardShortcut(.defaultAction) }
             }.padding(26).frame(width: 600, height: 380)
         }
+        .sheet(isPresented: $model.showDockerConfirm) { dockerConfirmationView }
     }
 
     private var sidebar: some View {
@@ -314,6 +388,8 @@ struct CleanerView: View {
                 Text("ВАШ MAC").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary).padding(.leading, 12)
                 navigation("cleaner", title: "Очистка", symbol: "sparkles")
                 navigation("apps", title: "Удаление программ", symbol: "app.badge")
+                navigation("storage", title: "Крупные данные", symbol: "chart.bar.xaxis")
+                navigation("docker", title: "Docker", symbol: "shippingbox")
             }
             VStack(alignment: .leading, spacing: 14) {
                 Label("Локально на вашем Mac", systemImage: "desktopcomputer")
@@ -323,12 +399,12 @@ struct CleanerView: View {
             Spacer()
             VStack(alignment: .leading, spacing: 12) {
                 Image(systemName: "externaldrive.badge.checkmark").font(.title2).foregroundStyle(accent)
-                Text("Контроль в ваших руках").font(.system(size: 13, weight: .semibold))
-                Text("Выберите файлы перед очисткой. Всё выбранное отправится в Корзину macOS.")
+                Text(model.isDocker ? "Отдельное подтверждение" : "Контроль в ваших руках").font(.system(size: 13, weight: .semibold))
+                Text(model.isDocker ? "Полный сброс Docker удаляет его данные без Корзины. Подтверждение — только после проверки." : model.isStorage ? "Обзор помогает найти крупные данные. Удаление выполняется в соответствующем разделе." : "Выберите файлы перед очисткой. Всё выбранное отправится в Корзину macOS.")
                     .font(.system(size: 12)).foregroundStyle(.secondary).lineSpacing(3)
             }.padding(16).background(.background.opacity(0.7), in: RoundedRectangle(cornerRadius: 12))
-            HStack { Text("GO + SWIFTUI"); Spacer(); Text("1.0") }.font(.system(size: 9, weight: .medium, design: .monospaced)).foregroundStyle(.tertiary)
-        }.padding(20).frame(width: 210).frame(maxHeight: .infinity).background(.ultraThinMaterial)
+            HStack { Text("GO + SWIFTUI"); Spacer(); Text("1.1") }.font(.system(size: 9, weight: .medium, design: .monospaced)).foregroundStyle(.tertiary)
+        }.padding(20).frame(width: 240).frame(maxHeight: .infinity).background(.ultraThinMaterial)
     }
 
     private func navigation(_ section: String, title: String, symbol: String) -> some View {
@@ -343,12 +419,12 @@ struct CleanerView: View {
     private var header: some View {
         HStack(alignment: .center) {
             VStack(alignment: .leading, spacing: 7) {
-                Text(model.isApps ? "Программы — вместе со следами." : "Больше места. Меньше лишнего.").font(.system(size: 27, weight: .bold))
-                Text(model.isApps ? "Удаляйте приложения и выбирайте, какие данные убрать вместе с ними." : "Найдите старые кэши и временные данные на вашем Mac.").font(.system(size: 13)).foregroundStyle(.secondary)
+                Text(model.pageTitle).font(.system(size: 27, weight: .bold))
+                Text(model.pageDescription).font(.system(size: 13)).foregroundStyle(.secondary)
             }
             Spacer()
             Button(action: model.scanActive) {
-                Label(model.busy ? "Обработка…" : (model.activeScanned ? "Сканировать снова" : (model.isApps ? "Найти программы" : "Сканировать Mac")), systemImage: "arrow.clockwise")
+                Label(model.scanButtonTitle, systemImage: "arrow.clockwise")
                     .font(.system(size: 13, weight: .semibold)).padding(.horizontal, 8).padding(.vertical, 7)
             }.buttonStyle(.borderedProminent).disabled(model.busy).keyboardShortcut("r")
         }.padding(.top, 14)
@@ -365,12 +441,18 @@ struct CleanerView: View {
     }
 
     private var categories: some View {
-        HStack(spacing: 10) {
-            categoryButton(id: "all", name: "Все категории", symbol: "square.grid.2x2", subtitle: "Объектов: \(model.items.count)")
-            ForEach(model.categories) { category in
-                categoryButton(id: category.id, name: category.name, symbol: category.symbol, subtitle: "Старше \(category.days) дн.")
-                    .help(category.description)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Picker("Категория", selection: $model.category) {
+                    Text("Все категории").tag("all")
+                    ForEach(model.categories) { category in Text(category.name + (category.review ? " · ручной выбор" : "")).tag(category.id) }
+                }.frame(maxWidth: 350)
+                Spacer()
+                Toggle("Глубокая проверка кэшей", isOn: $model.deepScan).toggleStyle(.checkbox)
+                    .help("При следующем сканировании покажет также свежие кэши. Закройте использующие их программы.")
             }
+            Text(model.categories.first(where: { $0.id == model.category })?.description ?? "Кэши можно восстановить. Копии устройств, архивы и установщики требуют отдельного ручного выбора.")
+                .font(.system(size: 11)).foregroundStyle(.secondary)
         }.disabled(model.busy)
     }
 
@@ -395,7 +477,7 @@ struct CleanerView: View {
                 Text("Найденные объекты").font(.system(size: 14, weight: .semibold))
                 Spacer()
                 if !model.items.isEmpty {
-                    Button("Выбрать все в списке", action: model.toggleVisible).font(.system(size: 11)).buttonStyle(.link).disabled(model.busy)
+                    Button("Выбрать кэши в списке", action: model.toggleVisible).font(.system(size: 11)).buttonStyle(.link).disabled(model.busy)
                 }
                 HStack(spacing: 5) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
@@ -407,7 +489,7 @@ struct CleanerView: View {
                 VStack(spacing: 18) {
                     ProgressView().controlSize(.large)
                     Text(model.status).font(.system(size: 14, weight: .medium))
-                    Text("Проверяем метаданные файлов. Личные документы не сканируются.").font(.system(size: 12)).foregroundStyle(.secondary)
+                    Text("Проверяем метаданные файлов. Содержимое документов не читается.").font(.system(size: 12)).foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if model.visible.isEmpty {
                 VStack(spacing: 13) {
@@ -450,6 +532,7 @@ struct CleanerView: View {
                 .background(accent.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
             VStack(alignment: .leading, spacing: 5) {
                 Text(item.name).font(.system(size: 12, weight: .medium)).lineLimit(1)
+                if item.review { Text("Проверьте перед удалением · может содержать личные данные").font(.system(size: 10)).foregroundStyle(.orange) }
                 Text(item.path.replacingOccurrences(of: NSHomeDirectory(), with: "~")).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             }
             Spacer(minLength: 10)
@@ -561,13 +644,20 @@ struct CleanerView: View {
         HStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 6) {
                 Text(model.status).font(.system(size: 12, weight: .medium)).lineLimit(1)
-                Text("Место освободится после очистки Корзины в Finder.").font(.system(size: 11)).foregroundStyle(.secondary)
+                Text(model.isDocker ? "Полный сброс Docker удаляет данные безвозвратно." : model.isStorage ? "Недоступные папки помечены. Ссылки не обходятся; APFS-клоны могут влиять на оценку." : "Место освободится после очистки Корзины в Finder.").font(.system(size: 11)).foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
-            Button { model.showConfirm = true } label: {
+            if model.isDocker {
+                Button("Сбросить данные Docker") { model.dockerConfirmation = ""; model.showDockerConfirm = true }
+                    .buttonStyle(.borderedProminent).tint(.red)
+                    .disabled(model.busy || model.dockerReport == nil || model.dockerReport!.running || model.dockerReport!.disks.isEmpty)
+            } else if model.isStorage {
+                Button("Обновить обзор", action: model.scanStorage).buttonStyle(.bordered).disabled(model.busy)
+            } else { Button { model.showConfirm = true } label: {
                 Label("В Корзину · \(sizeString(model.selectedBytes))", systemImage: "trash")
                     .font(.system(size: 13, weight: .semibold)).padding(.horizontal, 16).padding(.vertical, 9)
             }.buttonStyle(.borderedProminent).disabled(model.activeSelected.isEmpty || model.busy)
+            }
         }
     }
 }
