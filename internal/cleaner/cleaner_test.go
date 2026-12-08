@@ -20,6 +20,7 @@ func testEngine(t *testing.T) (*Engine, string) {
 	}
 	e := New(home)
 	e.Categories = e.Categories[:3]
+	e.appRoots = []string{filepath.Join(home, "Applications")}
 	e.now = func() time.Time { return time.Date(2026, 11, 9, 12, 0, 0, 0, time.UTC) }
 	for _, c := range e.Categories {
 		if err := os.MkdirAll(c.Root, 0700); err != nil {

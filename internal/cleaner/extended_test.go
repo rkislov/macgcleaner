@@ -42,6 +42,31 @@ func TestDeepScanAndReviewCategories(t *testing.T) {
 	}
 }
 
+func TestGroupCleanupItemsByInstalledApplication(t *testing.T) {
+	e, home := testEngine(t)
+	fakeApp(t, e.appRoots[0], "Example", "org.example.App")
+	old := e.now().Add(-60 * 24 * time.Hour)
+	put(t, filepath.Join(home, "Library/Caches/org.example.App/cache"), old)
+	put(t, filepath.Join(home, "Library/Logs/Example/log"), old)
+	_ = os.Chtimes(filepath.Join(home, "Library/Caches/org.example.App"), old, old)
+	_ = os.Chtimes(filepath.Join(home, "Library/Logs/Example"), old, old)
+	r := e.Scan()
+	if len(r.Items) != 2 {
+		t.Fatal(r.Items)
+	}
+	for _, item := range r.Items {
+		if item.Application != "Example" {
+			t.Fatalf("cache and logs not grouped: %+v", item)
+		}
+	}
+	if applicationGroup("go", "go-build", nil) != "Go" {
+		t.Fatal("toolchain not grouped")
+	}
+	if applicationGroup("caches", "unknown.folder", nil) != "unknown.folder" {
+		t.Fatal("unknown folder assigned to wrong app")
+	}
+}
+
 func fixtureDocker(t *testing.T) (*Engine, string, string) {
 	t.Helper()
 	e, home := testEngine(t)

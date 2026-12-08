@@ -10,7 +10,14 @@ struct StorageEntry: Decodable, Identifiable {
     let group: String
     let bytes: Int64
     let partial: Bool
+    let application: String
     var id: String { path }
+}
+struct StorageGroup: Identifiable {
+    let name: String
+    let entries: [StorageEntry]
+    var id: String { name }
+    var bytes: Int64 { entries.reduce(0) { $0 + $1.bytes } }
 }
 struct StorageReport: Decodable { let entries: [StorageEntry]; let warnings: [String] }
 struct DockerDisk: Decodable, Identifiable { let id: String; let path: String; let bytes: Int64; let logical: Int64 }
@@ -26,6 +33,11 @@ extension CleanerView {
             }.padding(16)
             Text("«Системные данные» — общая категория macOS. Здесь видны доступные данные приложений, виртуальные диски, модели и кэши. Это не список мусора: открывайте папки в Finder или используйте соответствующий раздел очистки.")
                 .font(.system(size: 12)).foregroundStyle(.secondary).padding(.horizontal, 16).padding(.bottom, 14)
+            Picker("Группировать", selection: $model.grouping) {
+                Text("По приложению").tag("application")
+                Text("По категории").tag("category")
+                Text("Без группировки").tag("none")
+            }.pickerStyle(.segmented).frame(maxWidth: 450).padding(.horizontal,16).padding(.bottom,12)
             Divider()
             if model.busy {
                 VStack(spacing: 16) { ProgressView(); Text(model.status).font(.callout) }.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -39,26 +51,43 @@ extension CleanerView {
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0) {
-                        ForEach(model.storageEntries.filter { model.search.isEmpty || $0.name.localizedCaseInsensitiveContains(model.search) }) { entry in
-                            HStack(spacing: 14) {
-                                Image(systemName: entry.partial ? "folder.badge.questionmark" : "folder").font(.title2).foregroundStyle(entry.partial ? .orange : accent)
-                                VStack(alignment: .leading, spacing: 5) {
-                                    Text(entry.name).font(.system(size: 13, weight: .semibold))
-                                    Text(entry.group + " · " + entry.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
-                                        .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                                    if entry.partial { Text("Размер неполный: часть файлов недоступна").font(.system(size: 10)).foregroundStyle(.orange) }
-                                }
-                                Spacer()
-                                Text(sizeString(entry.bytes)).font(.system(size: 13, weight: .semibold)).monospacedDigit()
-                                Button("В Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: entry.path)]) }.buttonStyle(.borderless)
-                            }.padding(15)
-                            Divider().padding(.leading, 50)
+                        if model.grouping == "none" {
+                            ForEach(model.storageEntries) { entry in storageRow(entry) }
+                        } else {
+                            ForEach(model.storageGroups) { group in
+                                HStack {
+                                    Text(group.name).font(.system(size: 13, weight: .bold))
+                                    Text("Объектов: \(group.entries.count)").font(.system(size: 10)).foregroundStyle(.secondary)
+                                    Spacer()
+                                    Text(sizeString(group.bytes)).font(.system(size: 12, weight: .semibold))
+                                }.padding(.horizontal,16).padding(.vertical,11).background(accent.opacity(0.06))
+                                ForEach(group.entries) { entry in storageRow(entry) }
+                            }
                         }
                     }
                 }
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 13))
             .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(Color.primary.opacity(0.08)))
+    }
+
+    private func storageRow(_ entry: StorageEntry) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 14) {
+                Image(systemName: entry.partial ? "folder.badge.questionmark" : "folder")
+                    .font(.title2).foregroundStyle(entry.partial ? .orange : accent)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(entry.name).font(.system(size: 13, weight: .semibold))
+                    Text(entry.group + " · " + entry.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
+                        .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                    if entry.partial { Text("Размер неполный: часть файлов недоступна").font(.system(size: 10)).foregroundStyle(.orange) }
+                }
+                Spacer()
+                Text(sizeString(entry.bytes)).font(.system(size: 13, weight: .semibold)).monospacedDigit()
+                Button("В Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: entry.path)]) }.buttonStyle(.borderless)
+            }.padding(15)
+            Divider().padding(.leading, 50)
+        }
     }
 
     var dockerResults: some View {

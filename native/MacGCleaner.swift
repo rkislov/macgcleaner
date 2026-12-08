@@ -23,6 +23,13 @@ struct CleanItem: Decodable, Identifiable {
     let files: Int
     let modified: String
     let review: Bool
+    let application: String
+}
+struct ItemGroup: Identifiable {
+    let name: String
+    let items: [CleanItem]
+    var id: String { name }
+    var bytes: Int64 { items.reduce(0) { $0 + $1.bytes } }
 }
 struct Report: Decodable {
     let items: [CleanItem]
@@ -135,6 +142,7 @@ final class EngineClient: @unchecked Sendable {
     @Published var selectedApps = Set<String>()
     @Published var appWarnings: [String] = []
     @Published var deepScan = false
+    @Published var grouping = "application"
     @Published var storageEntries: [StorageEntry] = []
     @Published var storageWarnings: [String] = []
     @Published var storageScanned = false
@@ -176,7 +184,25 @@ final class EngineClient: @unchecked Sendable {
     }
     var visibleApps: [InstalledApp] { apps.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) || $0.bundleID.localizedCaseInsensitiveContains(search) } }
     var visible: [CleanItem] {
-        items.filter { (category == "all" || $0.category == category) && (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) || $0.path.localizedCaseInsensitiveContains(search)) }
+        items.filter { (category == "all" || $0.category == category) && (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) || $0.path.localizedCaseInsensitiveContains(search) || $0.application.localizedCaseInsensitiveContains(search)) }
+    }
+    var storageGroups: [StorageGroup] {
+        let grouped = Dictionary(grouping: storageEntries) { grouping == "category" ? $0.group : $0.application }
+        return grouped.map { StorageGroup(name: $0.key, entries: $0.value) }.sorted { $0.bytes == $1.bytes ? $0.name < $1.name : $0.bytes > $1.bytes }
+    }
+    var itemGroups: [ItemGroup] {
+        let grouped = Dictionary(grouping: visible) { item in
+            grouping == "category" ? categories.first(where: { $0.id == item.category })?.name ?? item.category : (item.application.isEmpty ? item.name : item.application)
+        }
+        return grouped.map { ItemGroup(name: $0.key, items: $0.value) }.sorted { $0.bytes == $1.bytes ? $0.name < $1.name : $0.bytes > $1.bytes }
+    }
+    func toggleGroup(_ items: [CleanItem]) {
+        let ids = Set(items.filter { !$0.review }.map(\.id))
+        if ids.isSubset(of: selected) { selected.subtract(ids) } else { selected.formUnion(ids) }
+    }
+    func groupSelected(_ items: [CleanItem]) -> Bool {
+        let ids = Set(items.filter { !$0.review }.map(\.id))
+        return !ids.isEmpty && ids.isSubset(of: selected)
     }
     func refreshDisk() {
         if let attrs = try? FileManager.default.attributesOfFileSystem(forPath: NSHomeDirectory()) {
@@ -451,6 +477,11 @@ struct CleanerView: View {
                 Toggle("Глубокая проверка кэшей", isOn: $model.deepScan).toggleStyle(.checkbox)
                     .help("При следующем сканировании покажет также свежие кэши. Закройте использующие их программы.")
             }
+            Picker("Группировать", selection: $model.grouping) {
+                Text("По приложению").tag("application")
+                Text("По категории").tag("category")
+                Text("Без группировки").tag("none")
+            }.pickerStyle(.segmented).frame(maxWidth: 450)
             Text(model.categories.first(where: { $0.id == model.category })?.description ?? "Кэши можно восстановить. Копии устройств, архивы и установщики требуют отдельного ручного выбора.")
                 .font(.system(size: 11)).foregroundStyle(.secondary)
         }.disabled(model.busy)
@@ -503,9 +534,21 @@ struct CleanerView: View {
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0) {
-                        ForEach(model.visible) { item in
-                            itemRow(item)
-                            Divider().padding(.leading, 52)
+                        if model.grouping == "none" {
+                            ForEach(model.visible) { item in itemRow(item); Divider().padding(.leading, 52) }
+                        } else {
+                            ForEach(model.itemGroups) { group in
+                                HStack {
+                                    Text(group.name).font(.system(size: 13, weight: .bold))
+                                    Text("Объектов: \(group.items.count)").font(.system(size: 10)).foregroundStyle(.secondary)
+                                    Spacer()
+                                    Text(sizeString(group.bytes)).font(.system(size: 12, weight: .semibold))
+                                    if group.items.contains(where: { !$0.review }) {
+                                        Button(model.groupSelected(group.items) ? "Снять выбор" : "Выбрать группу") { model.toggleGroup(group.items) }.buttonStyle(.link).font(.system(size: 10))
+                                    }
+                                }.padding(.horizontal, 16).padding(.vertical, 11).background(accent.opacity(0.06))
+                                ForEach(group.items) { item in itemRow(item); Divider().padding(.leading, 52) }
+                            }
                         }
                     }
                 }

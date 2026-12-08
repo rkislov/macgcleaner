@@ -38,7 +38,8 @@ type Item struct {
 	fingerprint string
 	root        string
 	ownerApp    string
-	Review      bool `json:"review"`
+	Review      bool   `json:"review"`
+	Application string `json:"application"`
 }
 
 type Report struct {
@@ -156,6 +157,7 @@ func (e *Engine) Scan() Report {
 
 func (e *Engine) ScanWithOptions(deep bool) Report {
 	e.resetSnapshot(false)
+	applications := e.applicationNames()
 	r := Report{Items: []Item{}, Warnings: []string{}, Categories: e.Categories, ScannedAt: e.now()}
 	for _, c := range e.Categories {
 		if err := safePath(c.Root); err != nil {
@@ -206,6 +208,7 @@ func (e *Engine) ScanWithOptions(deep bool) Report {
 				continue
 			}
 			item := Item{ID: hex.EncodeToString(id), Category: c.ID, Name: entry.Name(), Path: p, Bytes: size, Files: count, Modified: newest, fingerprint: fingerprint, root: filepath.Dir(p), Review: c.Review}
+			item.Application = applicationGroup(c.ID, entry.Name(), applications)
 			e.snapshot[item.ID] = item
 			r.Items = append(r.Items, item)
 			r.Total += size

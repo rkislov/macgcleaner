@@ -13,11 +13,12 @@ import (
 )
 
 type StorageEntry struct {
-	Path    string `json:"path"`
-	Name    string `json:"name"`
-	Group   string `json:"group"`
-	Bytes   int64  `json:"bytes"`
-	Partial bool   `json:"partial"`
+	Path        string `json:"path"`
+	Name        string `json:"name"`
+	Group       string `json:"group"`
+	Bytes       int64  `json:"bytes"`
+	Partial     bool   `json:"partial"`
+	Application string `json:"application"`
 }
 type StorageReport struct {
 	Entries  []StorageEntry `json:"entries"`
@@ -57,6 +58,7 @@ func allocated(path string) (int64, int) {
 
 func (e *Engine) Storage() StorageReport {
 	r := StorageReport{Entries: []StorageEntry{}, Warnings: []string{}}
+	applications := e.applicationNames()
 	sources := []struct{ path, group string }{
 		{"Library/Application Support", "Данные приложений"}, {"Library/Containers", "Контейнеры приложений"},
 		{"Library/Group Containers", "Общие контейнеры"}, {"Library/Caches", "Кэши"},
@@ -87,7 +89,24 @@ func (e *Engine) Storage() StorageReport {
 			bytes, count := allocated(path)
 			skipped += count
 			if bytes >= 10*1024*1024 || count > 0 {
-				r.Entries = append(r.Entries, StorageEntry{path, entry.Name(), source.group, bytes, count > 0})
+				application := applicationGroup("caches", entry.Name(), applications)
+				switch source.path {
+				case ".codex":
+					application = "Codex"
+				case ".cursor":
+					application = "Cursor"
+				case ".ollama":
+					application = "Ollama"
+				case ".android":
+					application = "Android"
+				case "Library/Developer":
+					application = "Xcode"
+				case "Downloads":
+					application = "Загрузки"
+				case ".Trash":
+					application = "Корзина"
+				}
+				r.Entries = append(r.Entries, StorageEntry{path, entry.Name(), source.group, bytes, count > 0, application})
 			}
 		}
 		if skipped > 0 {
