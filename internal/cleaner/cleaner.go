@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -61,24 +62,26 @@ type Result struct {
 }
 
 type Engine struct {
-	Categories     []Category
-	snapshot       map[string]Item
-	now            func() time.Time
-	trash          func(string) error
-	home           string
-	appRoots       []string
-	running        func(string) bool
-	dockerSnapshot map[string]DockerDisk
-	dockerRoot     string
-	dockerBusy     func() (bool, error)
-	dockerClosed   func(string) error
+	Categories      []Category
+	snapshot        map[string]Item
+	now             func() time.Time
+	trash           func(string) error
+	trashAuthorized func(string) error
+	home            string
+	appRoots        []string
+	running         func(string) bool
+	dockerSnapshot  map[string]DockerDisk
+	dockerRoot      string
+	dockerBusy      func() (bool, error)
+	dockerClosed    func(string) error
 }
 
 func New(home string) *Engine {
 	return &Engine{
 		Categories: defaultCategories(home),
 		now:        time.Now, trash: moveToTrash, home: home,
-		appRoots: []string{"/Applications", filepath.Join(home, "Applications")}, running: appRunning,
+		trashAuthorized: moveToTrashWithFinder,
+		appRoots:        []string{"/Applications", filepath.Join(home, "Applications")}, running: appRunning,
 		dockerRoot: filepath.Join(home, "Library/Containers/com.docker.docker/Data/vms"), dockerBusy: dockerIsRunning, dockerClosed: dockerFileClosed,
 	}
 }
@@ -229,6 +232,7 @@ func (e *Engine) Clean(ids []string) Result {
 		return e.snapshot[ids[i]].Category == "applications" && e.snapshot[ids[j]].Category != "applications"
 	})
 	blockedApps := make(map[string]bool)
+	var authorizationCancelled bool
 	seen := make(map[string]bool)
 	for _, id := range ids {
 		if seen[id] {
@@ -241,6 +245,9 @@ func (e *Engine) Clean(ids []string) Result {
 			continue
 		}
 		err := safePath(item.Path)
+		if authorizationCancelled {
+			err = ErrAuthorizationCancelled
+		}
 		if err == nil && item.ownerApp != "" {
 			if blockedApps[item.ownerApp] {
 				err = fmt.Errorf("программа не удалена; связанные данные сохранены")
@@ -260,6 +267,27 @@ func (e *Engine) Clean(ids []string) Result {
 		}
 		if err == nil {
 			err = e.trash(item.Path)
+			if errors.Is(err, os.ErrPermission) && item.Category == "applications" {
+				// Revalidate after the failed ordinary operation before letting Finder
+				// perform the same move with its system authorization flow.
+				if pathErr := safePath(item.Path); pathErr != nil {
+					err = pathErr
+				} else {
+					_, _, _, fingerprint, inspectErr := inspectTree(item.Path, true)
+					if inspectErr != nil {
+						err = inspectErr
+					} else if fingerprint != item.fingerprint {
+						err = fmt.Errorf("программа изменилась; повторите сканирование")
+					} else if e.running(item.Path) {
+						err = fmt.Errorf("программа запущена; сначала закройте её")
+					} else {
+						err = e.trashAuthorized(item.Path)
+					}
+				}
+				if errors.Is(err, ErrAuthorizationCancelled) {
+					authorizationCancelled = true
+				}
+			}
 		}
 		if err != nil {
 			if item.Category == "applications" {

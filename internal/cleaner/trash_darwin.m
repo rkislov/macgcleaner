@@ -4,6 +4,15 @@
 #import <Foundation/Foundation.h>
 #import <AppKit/AppKit.h>
 #include <string.h>
+#include <errno.h>
+
+static BOOL permissionError(NSError *error) {
+    for (NSError *current = error; current; current = current.userInfo[NSUnderlyingErrorKey]) {
+        if ([current.domain isEqualToString:NSCocoaErrorDomain] && current.code == NSFileWriteNoPermissionError) return YES;
+        if ([current.domain isEqualToString:NSPOSIXErrorDomain] && (current.code == EACCES || current.code == EPERM)) return YES;
+    }
+    return NO;
+}
 
 char *mac_bundle_info(const char *path) {
     @autoreleasepool {
@@ -30,14 +39,16 @@ int mac_app_running(const char *path) {
     }
 }
 
-char *mac_trash(const char *path) {
+char *mac_trash(const char *path, int *permission) {
     @autoreleasepool {
+        *permission = 0;
         NSString *string = [[NSFileManager defaultManager] stringWithFileSystemRepresentation:path length:strlen(path)];
         if (!string) return strdup("Invalid file name");
         NSError *error = nil;
         BOOL ok = [[NSFileManager defaultManager] trashItemAtURL:[NSURL fileURLWithPath:string]
                                               resultingItemURL:nil error:&error];
         if (ok) return NULL;
+        *permission = permissionError(error) ? 1 : 0;
         return strdup([[error localizedDescription] UTF8String] ?: "Unable to move item to Trash");
     }
 }

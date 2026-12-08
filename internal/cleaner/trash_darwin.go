@@ -6,13 +6,14 @@ package cleaner
 /*
 #cgo LDFLAGS: -framework Foundation -framework AppKit
 #include <stdlib.h>
-char *mac_trash(const char *path);
+char *mac_trash(const char *path, int *permission);
 char *mac_bundle_info(const char *path);
 int mac_app_running(const char *path);
 */
 import "C"
 import (
 	"fmt"
+	"os"
 	"unsafe"
 )
 
@@ -36,10 +37,14 @@ func appRunning(path string) bool {
 func moveToTrash(path string) error {
 	p := C.CString(path)
 	defer C.free(unsafe.Pointer(p))
-	message := C.mac_trash(p)
+	var permission C.int
+	message := C.mac_trash(p, &permission)
 	if message == nil {
 		return nil
 	}
 	defer C.free(unsafe.Pointer(message))
+	if permission != 0 {
+		return fmt.Errorf("Корзина: %s: %w", C.GoString(message), os.ErrPermission)
+	}
 	return fmt.Errorf("Корзина: %s", C.GoString(message))
 }

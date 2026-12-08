@@ -383,7 +383,7 @@ struct CleanerView: View {
             Button("В Корзину", role: .destructive) { model.clean() }
         } message: {
             Text(model.isApps
-                 ? "Объектов: \(model.activeSelected.count), размер: \(sizeString(model.selectedBytes)). Выбранные программы и отмеченные связанные файлы будут перемещены в Корзину. Связанные файлы могут содержать настройки, сессии и пользовательские данные. Выбирайте их только если они больше не нужны."
+                 ? "Объектов: \(model.activeSelected.count), размер: \(sizeString(model.selectedBytes)). Выбранные программы и отмеченные связанные файлы будут перемещены в Корзину. При нехватке прав Finder может запросить пароль администратора. Связанные файлы могут содержать настройки и личные данные — выбирайте их, только если они больше не нужны."
                  : "Объектов: \(model.activeSelected.count), размер: \(sizeString(model.selectedBytes)). Выбранные резервные копии и архивы могут быть единственной копией нужных данных. Проверьте выбор и закройте использующие кэши программы. Файлы останутся в Корзине; место освободится после её очистки в Finder.")
         }
         .alert("Не все действия выполнены", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
@@ -420,7 +420,7 @@ struct CleanerView: View {
             VStack(alignment: .leading, spacing: 14) {
                 Label("Локально на вашем Mac", systemImage: "desktopcomputer")
                 Label("Без доступа к сети", systemImage: "network.slash")
-                Label("Без прав администратора", systemImage: "lock.shield")
+                Label("Права — по запросу macOS", systemImage: "lock.shield")
             }.font(.system(size: 11)).foregroundStyle(.secondary).padding(.leading, 10)
             Spacer()
             VStack(alignment: .leading, spacing: 12) {
