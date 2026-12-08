@@ -37,7 +37,7 @@ extension CleanerView {
                 Text("По приложению").tag("application")
                 Text("По категории").tag("category")
                 Text("Без группировки").tag("none")
-            }.pickerStyle(.segmented).frame(maxWidth: 450).padding(.horizontal,16).padding(.bottom,12)
+            }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: 450).padding(.horizontal,16).padding(.bottom,12)
             Divider()
             if model.busy {
                 VStack(spacing: 16) { ProgressView(); Text(model.status).font(.callout) }.frame(maxWidth: .infinity, maxHeight: .infinity)

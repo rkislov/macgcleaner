@@ -481,7 +481,7 @@ struct CleanerView: View {
                 Text("По приложению").tag("application")
                 Text("По категории").tag("category")
                 Text("Без группировки").tag("none")
-            }.pickerStyle(.segmented).frame(maxWidth: 450)
+            }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: 450)
             Text(model.categories.first(where: { $0.id == model.category })?.description ?? "Кэши можно восстановить. Копии устройств, архивы и установщики требуют отдельного ручного выбора.")
                 .font(.system(size: 11)).foregroundStyle(.secondary)
         }.disabled(model.busy)
