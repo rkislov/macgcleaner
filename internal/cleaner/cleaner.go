@@ -80,7 +80,7 @@ func New(home string) *Engine {
 	return &Engine{
 		Categories: defaultCategories(home),
 		now:        time.Now, trash: moveToTrash, home: home,
-		trashAuthorized: moveToTrashWithFinder,
+		trashAuthorized: moveToTrashAuthorized,
 		appRoots:        []string{"/Applications", filepath.Join(home, "Applications")}, running: appRunning,
 		dockerRoot: filepath.Join(home, "Library/Containers/com.docker.docker/Data/vms"), dockerBusy: dockerIsRunning, dockerClosed: dockerFileClosed,
 	}
@@ -268,8 +268,8 @@ func (e *Engine) Clean(ids []string) Result {
 		if err == nil {
 			err = e.trash(item.Path)
 			if errors.Is(err, os.ErrPermission) && item.Category == "applications" {
-				// Revalidate after the failed ordinary operation before letting Finder
-				// perform the same move with its system authorization flow.
+				// Revalidate after the failed ordinary operation before letting macOS
+				// perform the same move with macOS system authorization.
 				if pathErr := safePath(item.Path); pathErr != nil {
 					err = pathErr
 				} else {

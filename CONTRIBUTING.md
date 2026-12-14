@@ -9,6 +9,7 @@
 ```sh
 go test -race ./...
 go vet ./...
+./scripts/test-native.sh
 ./scripts/build.sh
 ```
 

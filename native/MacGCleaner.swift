@@ -383,7 +383,7 @@ struct CleanerView: View {
             Button("В Корзину", role: .destructive) { model.clean() }
         } message: {
             Text(model.isApps
-                 ? "Объектов: \(model.activeSelected.count), размер: \(sizeString(model.selectedBytes)). Выбранные программы и отмеченные связанные файлы будут перемещены в Корзину. При нехватке прав Finder может запросить пароль администратора. Связанные файлы могут содержать настройки и личные данные — выбирайте их, только если они больше не нужны."
+                 ? "Объектов: \(model.activeSelected.count), размер: \(sizeString(model.selectedBytes)). Выбранные программы и отмеченные связанные файлы будут перемещены в Корзину. При нехватке прав на программу из /Applications macOS запросит пароль администратора. Связанные файлы могут содержать настройки и личные данные — выбирайте их, только если они больше не нужны."
                  : "Объектов: \(model.activeSelected.count), размер: \(sizeString(model.selectedBytes)). Выбранные резервные копии и архивы могут быть единственной копией нужных данных. Проверьте выбор и закройте использующие кэши программы. Файлы останутся в Корзине; место освободится после её очистки в Finder.")
         }
         .alert("Не все действия выполнены", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
@@ -429,7 +429,7 @@ struct CleanerView: View {
                 Text(model.isDocker ? "Полный сброс Docker удаляет его данные без Корзины. Подтверждение — только после проверки." : model.isStorage ? "Обзор помогает найти крупные данные. Удаление выполняется в соответствующем разделе." : "Выберите файлы перед очисткой. Всё выбранное отправится в Корзину macOS.")
                     .font(.system(size: 12)).foregroundStyle(.secondary).lineSpacing(3)
             }.padding(16).background(.background.opacity(0.7), in: RoundedRectangle(cornerRadius: 12))
-            HStack { Text("GO + SWIFTUI"); Spacer(); Text("1.1") }.font(.system(size: 9, weight: .medium, design: .monospaced)).foregroundStyle(.tertiary)
+            HStack { Text("GO + SWIFTUI"); Spacer(); Text("1.2") }.font(.system(size: 9, weight: .medium, design: .monospaced)).foregroundStyle(.tertiary)
         }.padding(20).frame(width: 240).frame(maxHeight: .infinity).background(.ultraThinMaterial)
     }
 

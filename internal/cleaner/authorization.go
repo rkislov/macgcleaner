@@ -15,9 +15,9 @@ import (
 
 var ErrAuthorizationCancelled = errors.New("системная авторизация отменена; дальнейшая очистка остановлена")
 
-// Finder performs the file operation and owns any authorization UI. This process
-// never receives a password or executes commands with administrator privileges.
-func moveToTrashWithFinder(path string) error {
+// The native helper invokes system authorization for a bounded OS move command.
+// This Go process never receives a password or runs with elevated privileges.
+func moveToTrashAuthorized(path string) error {
 	executable, err := os.Executable()
 	if err != nil {
 		return err
@@ -47,7 +47,7 @@ func decodeTrashResponse(data []byte) error {
 	}
 	if !response.Moved {
 		if response.Error == "" {
-			response.Error = "Finder не подтвердил перенос файла в Корзину"
+			response.Error = "Системный перенос не подтвердил перемещение файла в Корзину"
 		}
 		return fmt.Errorf("Корзина: %s", response.Error)
 	}

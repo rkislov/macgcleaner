@@ -77,7 +77,7 @@ func TestChangedApplicationDoesNotReachAuthorization(t *testing.T) {
 	path := fakeApp(t, e.appRoots[0], "Example", "org.example.App")
 	r := e.ScanApps()
 	e.trash = func(string) error { put(t, filepath.Join(path, "Contents/new-file"), e.now()); return os.ErrPermission }
-	e.trashAuthorized = func(string) error { t.Fatal("changed app reached Finder"); return nil }
+	e.trashAuthorized = func(string) error { t.Fatal("changed app reached authorization"); return nil }
 	if len(e.Clean([]string{r.Apps[0].ID}).Moved) != 0 {
 		t.Fatal("changed app accepted")
 	}

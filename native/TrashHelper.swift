@@ -13,28 +13,63 @@ private func respond(moved: Bool, error: String = "", cancelled: Bool = false, t
     exit(0)
 }
 
-private func wasCancelled(_ error: NSError?) -> Bool {
-    guard let error else { return false }
-    if error.domain == NSCocoaErrorDomain && error.code == NSUserCancelledError { return true }
-    if error.domain == NSOSStatusErrorDomain && (error.code == -128 || error.code == -60006) { return true }
-    return wasCancelled(error.userInfo[NSUnderlyingErrorKey] as? NSError)
-}
+@main struct TrashHelper {
+    static func main() {
+        guard CommandLine.arguments.count == 2, CommandLine.arguments[1].hasPrefix("/") else {
+            respond(moved: false, error: "Ожидается абсолютный путь к выбранной программе")
+        }
+        let source = URL(fileURLWithPath: CommandLine.arguments[1]).standardizedFileURL
+        guard source.deletingLastPathComponent().path == "/Applications", source.pathExtension.lowercased() == "app" else {
+            respond(moved: false, error: "Авторизованный перенос разрешён только для .app непосредственно в /Applications")
+        }
+        let application = NSApplication.shared
+        application.setActivationPolicy(.accessory)
+        DispatchQueue.main.async { perform(source) }
+        application.run()
+    }
 
-guard CommandLine.arguments.count == 2, CommandLine.arguments[1].hasPrefix("/") else {
-    respond(moved: false, error: "Ожидается абсолютный путь к выбранной программе")
-}
-let url = URL(fileURLWithPath: CommandLine.arguments[1])
-guard url.pathExtension.lowercased() == "app" else {
-    respond(moved: false, error: "Системный перенос разрешён только для пакетов .app")
-}
-let application = NSApplication.shared
-application.setActivationPolicy(.accessory)
-DispatchQueue.main.async {
-    NSWorkspace.shared.recycle([url]) { movedURLs, error in
-        // A non-empty result is the actual operation result, not a successful
-        // authentication followed by an unprivileged retry.
-        let moved = movedURLs[url] != nil
-        respond(moved: moved, error: error?.localizedDescription ?? "", cancelled: !moved && wasCancelled(error as NSError?), trashPath: movedURLs[url]?.path ?? "")
+    static func perform(_ source: URL) {
+        let manager = FileManager.default
+        let trash = manager.homeDirectoryForCurrentUser.appendingPathComponent(".Trash")
+        let directory = trash.appendingPathComponent("MacGCleaner " + UUID().uuidString)
+        do {
+            _ = try checkedStat(source)
+            _ = try checkedStat(trash)
+            try manager.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            let plan = try makePrivilegedTrashPlan(source: source, directory: directory)
+            // Fixed script; the validated command is passed as a descriptor,
+            // never interpolated into AppleScript. No password is supplied.
+            let handler = "authorized_move_" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+            let text = """
+            on \(handler)(commandText, promptText)
+                return do shell script commandText with administrator privileges with prompt promptText
+            end \(handler)
+            """
+            guard let script = NSAppleScript(source: text) else { throw trashError("Не удалось подготовить системную авторизацию") }
+            let event = NSAppleEventDescriptor(eventClass: 0x61736372, eventID: 0x70736272, targetDescriptor: nil, returnID: -1, transactionID: 0)
+            event.setParam(NSAppleEventDescriptor(string: handler), forKeyword: 0x736e616d)
+            let arguments = NSAppleEventDescriptor.list()
+            arguments.insert(NSAppleEventDescriptor(string: plan.command), at: 1)
+            arguments.insert(NSAppleEventDescriptor(string: "MacGCleaner: переместить «\(source.lastPathComponent)» из /Applications в вашу Корзину. Отмена сохранит программу."), at: 2)
+            event.setParam(arguments, forKeyword: 0x2d2d2d2d)
+            var failure: NSDictionary?
+            let result = script.executeAppleEvent(event, error: &failure)
+            if let failure {
+                let code = (failure[NSAppleScript.errorNumber] as? NSNumber)?.intValue ?? 0
+                let cancelled = code == -128 || code == -60006
+                let message = failure[NSAppleScript.errorMessage] as? String ?? "Системная авторизация или перенос не выполнены"
+                removeEmptyTrashDirectory(directory)
+                respond(moved: false, error: message, cancelled: cancelled)
+            }
+            guard result.stringValue == "macgcleaner-moved", !manager.fileExists(atPath: source.path) else {
+                throw trashError("Системный перенос не подтвердил перемещение программы")
+            }
+            let moved = try checkedStat(plan.destination)
+            guard "\(moved.st_dev):\(moved.st_ino)" == plan.identity else { throw trashError("Идентификатор перемещённой программы не совпал") }
+            respond(moved: true, trashPath: plan.destination.path)
+        } catch {
+            removeEmptyTrashDirectory(directory)
+            respond(moved: false, error: error.localizedDescription)
+        }
     }
 }
-application.run()

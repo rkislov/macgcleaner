@@ -8,7 +8,7 @@ export CGO_CFLAGS="-mmacosx-version-min=13.0"
 export CGO_LDFLAGS="-mmacosx-version-min=13.0"
 CGO_ENABLED=1 go build -trimpath -ldflags='-s -w' -o "$APP/Contents/MacOS/cleaner-engine" ./cmd/cleaner
 swiftc -parse-as-library -O -target "$(uname -m)-apple-macosx13.0" native/MacGCleaner.swift native/ExtendedViews.swift -o "$APP/Contents/MacOS/MacGCleaner" -framework SwiftUI -framework AppKit
-swiftc -O -target "$(uname -m)-apple-macosx13.0" native/TrashHelper.swift -o "$APP/Contents/MacOS/trash-helper" -framework AppKit
+swiftc -parse-as-library -O -target "$(uname -m)-apple-macosx13.0" native/TrashHelper.swift native/PrivilegedTrashPlan.swift -o "$APP/Contents/MacOS/trash-helper" -framework AppKit
 cp native/Info.plist "$APP/Contents/Info.plist"
 cp LICENSE NOTICE "$APP/Contents/Resources/"
 swift native/BuildIcon.swift "$PWD/build/AppIcon.iconset"
