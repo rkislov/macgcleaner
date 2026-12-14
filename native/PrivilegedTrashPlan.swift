@@ -71,7 +71,7 @@ func makePrivilegedTrashPlan(source: URL, directory: URL, applications: URL = UR
     [ "$(/usr/bin/stat -f '%d:%i' \(shellLiteral(source.path)))" = \(shellLiteral(identity)) ]
     [ ! -e \(shellLiteral(leaf)) ]
     [ ! -L \(shellLiteral(leaf)) ]
-    /bin/mv -n \(shellLiteral(source.path)) \(shellLiteral(leaf))
+    /bin/mv -n -h \(shellLiteral(source.path)) \(shellLiteral(leaf))
     [ ! -e \(shellLiteral(source.path)) ]
     [ "$(/usr/bin/stat -f '%d:%i' \(shellLiteral(leaf)))" = \(shellLiteral(identity)) ]
     /usr/bin/printf '%s' 'macgcleaner-moved'

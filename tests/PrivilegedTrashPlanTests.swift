@@ -80,6 +80,17 @@ import Foundation
         let replacedDestinationResult = try run(plan.command)
         precondition(replacedDestinationResult.0 != 0, "Replaced destination accepted")
         precondition(manager.fileExists(atPath: fresh.path))
+        let raceSource = try fixture("Race.app")
+        let raceDirectory = try destination()
+        let outside = try destination()
+        let racePlan = try makePrivilegedTrashPlan(source: raceSource, directory: raceDirectory, applications: applications, requireAdministrator: false)
+        // Simulate a symlink appearing after the last preflight check, exactly
+        // before mv. BSD mv must not follow it into a directory outside Trash.
+        let racedCommand = racePlan.command.replacingOccurrences(of: "/bin/mv -n -h", with: "/bin/ln -s " + shellLiteral(outside.path) + " " + shellLiteral("./" + raceSource.lastPathComponent) + "\n/bin/mv -n -h")
+        precondition(racedCommand != racePlan.command)
+        let racedResult = try run(racedCommand)
+        precondition(racedResult.0 != 0 && manager.fileExists(atPath: raceSource.path), "Late destination symlink redirected move")
+        precondition(!manager.fileExists(atPath: outside.appendingPathComponent(raceSource.lastPathComponent).path))
         print("Native trash checks passed: bounded move, shell quoting, scope, symlinks, source and destination identity.")
     }
 }
